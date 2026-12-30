@@ -186,8 +186,35 @@ export default class PDFPlus extends Plugin {
 		await this.saveSettings();
 	}
 
+	/**
+	 * data.json を読む。読めなければ、saveSettings() で残した控えを返す。
+	 *
+	 * data.json は保存のたびに一瞬だけ空になる。その間に読んだり、保存の途中でリロードされたりすると
+	 * 中身を読めず、loadData() は undefined を返す（ファイルがないときは null を返す）。
+	 * undefined のまま進めると、onload() がすぐに初期値を data.json へ保存して、全設定が消えてしまう。
+	 */
+	async loadDataOrBackup() {
+		const maxAttempts = 5;
+		const retryIntervalMs = 100;
+
+		for (let attempt = 0; attempt < maxAttempts; attempt++) {
+			const data = await this.loadData();
+			if (data !== undefined) return data;
+			await new Promise((resolve) => window.setTimeout(resolve, retryIntervalMs));
+		}
+
+		const backup = this.loadLocalStorage('settingsBackup');
+		new Notice(
+			backup
+				? `${this.manifest.name}: 設定ファイルを読み込めなかったので、控えから設定を戻しました。`
+				: `${this.manifest.name}: 設定ファイルを読み込めず、控えもないため、設定が初期値に戻りました。`,
+			0
+		);
+		return backup;
+	}
+
 	async loadSettings() {
-		this.settings = Object.assign(this.getDefaultSettings(), await this.loadData());
+		this.settings = Object.assign(this.getDefaultSettings(), await this.loadDataOrBackup());
 
 		this.setCitationIdRegex();
 
@@ -431,6 +458,8 @@ export default class PDFPlus extends Plugin {
 		this.saveLocalStorage('anystylePath', settings.anystylePath);
 		delete settings.anystylePath;
 
+		// data.json の保存が途中で止まっても戻せるように、先に控えを残す
+		this.saveLocalStorage('settingsBackup', settings);
 		await this.saveData(settings);
 	}
 
